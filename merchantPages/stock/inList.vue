@@ -118,6 +118,14 @@
 
       formatTime(time) {
         if (!time) return '-'
+        // 后端返回毫秒时间戳
+        if (typeof time === 'number' || /^\d+$/.test(String(time))) {
+          const d = new Date(Number(time))
+          const pad = n => (n < 10 ? '0' + n : '' + n)
+          return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) +
+            ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes())
+        }
+        // 后端返回日期字符串
         return String(time).replace('T', ' ').substring(0, 16)
       }
     }

@@ -1,12 +1,31 @@
 <template>
   <view class="page">
-    <!-- 扫码入口 -->
-    <view class="scan-block">
-      <view class="scan-btn" @click="scanCode">
-        <image class="scan-icon" src="/static/icon/saoma.png" mode="aspectFit"></image>
-        <text>扫码添加商品</text>
+    <!-- 扫码卡片 -->
+    <view class="scan-card">
+      <view class="scan-frame" @click="scanCode">
+        <view class="corner corner-tl"></view>
+        <view class="corner corner-tr"></view>
+        <view class="corner corner-bl"></view>
+        <view class="corner corner-br"></view>
+        <view class="scan-center">
+          <image class="scan-qr-icon" src="/static/icon/saoma.png" mode="aspectFit"></image>
+          <view class="scan-main-title">将商品条码对准框内</view>
+          <view class="scan-sub-title">支持一维码 / 二维码 · 点击框内可演示</view>
+        </view>
       </view>
-      <view class="scan-tip">扫描商品条码，重复扫码自动累加数量</view>
+      <view class="scan-mock-btn" @click="scanCode">点击扫描</view>
+    </view>
+
+    <!-- 手动输入条码 -->
+    <view class="input-row">
+      <input
+        class="code-input"
+        v-model="inputCode"
+        placeholder="输入条码后回车"
+        confirm-type="done"
+        @confirm="recognizeCode"
+      />
+      <view class="recognize-btn" @click="recognizeCode">识别</view>
     </view>
 
     <!-- 商品清单 -->
@@ -44,6 +63,28 @@
         {{ submitting ? '提交中...' : '提交入库申请' }}
       </view>
     </view>
+
+    <!-- 规格选择弹窗 -->
+    <view v-if="skuModalVisible" class="modal-mask" @click="skuModalVisible = false">
+      <view class="modal-panel" @click.stop>
+        <view class="modal-header">
+          <text class="modal-title">选择规格</text>
+          <text class="modal-close" @click="skuModalVisible = false">×</text>
+        </view>
+        <view class="modal-goods">{{ pendingGoods.goodsName || '' }}</view>
+        <scroll-view class="sku-list" scroll-y>
+          <view
+            class="sku-item"
+            v-for="sku in pendingSkus"
+            :key="sku.id"
+            @click="selectSku(sku)"
+          >
+            <view class="sku-text">{{ sku.specText || sku.skuNo }}</view>
+            <view class="sku-no">{{ sku.skuNo }}</view>
+          </view>
+        </scroll-view>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -54,52 +95,74 @@
     data() {
       return {
         imagePath: '',
+        inputCode: '',
         goodsList: [],
         remark: '',
-        submitting: false
+        submitting: false,
+        skuModalVisible: false,
+        pendingGoods: {},
+        pendingCode: '',
+        pendingSkus: []
       }
     },
 
     methods: {
       // 扫码
       scanCode() {
-        const app = this
         uni.scanCode({
-          success(res) {
-            const code = res.result
-            findGoodsByCode(code).then(response => {
-              const goods = response.data.goods
-              app.imagePath = response.data.imagePath || ''
-              const skuId = goods.skuId || 0
-              // 同一商品+规格重复扫码则累加数量
-              const exist = app.goodsList.find(item => item.goodsId === goods.goodsId && item.skuId === skuId)
-              if (exist) {
-                exist.num = Number(exist.num || 0) + 1
-                uni.showToast({ title: '已累加数量', icon: 'none' })
-                return
-              }
-              // 多规格商品且扫到的是商品码，弹出规格选择
-              if (goods.isSingleSpec !== 'Y' && !skuId) {
-                const skuList = goods.skuList || []
-                if (skuList.length === 0) {
-                  uni.showToast({ title: '该商品暂无规格', icon: 'none' })
-                  return
-                }
-                uni.showActionSheet({
-                  itemList: skuList.map(s => s.skuNo || ('规格' + s.id)),
-                  success(actionRes) {
-                    const sku = skuList[actionRes.tapIndex]
-                    app.addItem(goods, sku.id, sku.skuNo, code)
-                  }
-                })
-                return
-              }
-              app.addItem(goods, skuId, goods.skuNo || '', code)
-            }).catch(err => {
-              uni.showToast({ title: (err && err.message) || '未找到对应商品', icon: 'none' })
-            })
+          success: (res) => {
+            this.handleBarcode(res.result)
           }
         })
+      },
+
+      // 手动输入条码识别
+      recognizeCode() {
+        const code = (this.inputCode || '').trim()
+        if (!code) {
+          uni.showToast({ title: '请输入条码', icon: 'none' })
+          return
+        }
+        this.handleBarcode(code)
+      },
+
+      // 根据条码查询并加入清单
+      handleBarcode(code) {
+        if (!code) return
+        findGoodsByCode(code).then(response => {
+          const goods = response.data.goods
+          this.imagePath = response.data.imagePath || ''
+          const skuId = goods.skuId || 0
+          // 同一商品+规格重复扫码则累加数量
+          const exist = this.goodsList.find(item => item.goodsId === goods.goodsId && item.skuId === skuId)
+          if (exist) {
+            exist.num = Number(exist.num || 0) + 1
+            uni.showToast({ title: '已累加数量', icon: 'none' })
+            return
+          }
+          // 多规格商品且扫到的是商品码，打开自定义规格弹窗（不受 showActionSheet 6 项限制）
+          if (goods.isSingleSpec !== 'Y' && !skuId) {
+            const skuList = goods.skuList || []
+            if (skuList.length === 0) {
+              uni.showToast({ title: '该商品暂无规格', icon: 'none' })
+              return
+            }
+            this.pendingGoods = goods
+            this.pendingCode = code
+            this.pendingSkus = skuList
+            this.skuModalVisible = true
+            return
+          }
+          this.addItem(goods, skuId, goods.skuNo || '', code)
+        }).catch(err => {
+          uni.showToast({ title: (err && err.message) || '未找到对应商品', icon: 'none' })
+        })
+      },
+
+      // 选择规格后加入清单
+      selectSku(sku) {
+        this.skuModalVisible = false
+        this.addItem(this.pendingGoods, sku.id, sku.skuNo, this.pendingCode)
       },
 
       addItem(goods, skuId, skuNo, barcode) {
@@ -113,6 +176,7 @@
           num: 1,
           barcode: barcode
         })
+        this.inputCode = ''
         uni.showToast({ title: '已添加', icon: 'success' })
       },
 
@@ -172,45 +236,121 @@
 </script>
 
 <style lang="scss" scoped>
+  $primary: #00acac;
+  $primary-dark: #009494;
+
   .page {
     min-height: 100vh;
     background: #f5f6f8;
-    padding-bottom: 160rpx;
+    padding: 24rpx 24rpx 200rpx;
   }
 
-  .scan-block {
-    padding: 40rpx 30rpx 30rpx;
+  /* 扫码卡片 */
+  .scan-card {
     background: #fff;
-    text-align: center;
+    border-radius: 16rpx;
+    padding: 30rpx;
+    box-shadow: 0 4rpx 20rpx rgba(0, 172, 172, 0.08);
   }
 
-  .scan-btn {
+  .scan-frame {
+    position: relative;
+    height: 340rpx;
+    background: #f0f7ff;
+    border: 1rpx solid #d9e8f7;
+    border-radius: 12rpx;
     display: flex;
     align-items: center;
     justify-content: center;
-    height: 90rpx;
-    border-radius: 12rpx;
-    background: #00acac;
-    color: #fff;
-    font-size: 32rpx;
-
-    .scan-icon {
-      width: 44rpx;
-      height: 44rpx;
-      margin-right: 16rpx;
-    }
   }
 
-  .scan-tip {
-    margin-top: 20rpx;
-    font-size: 24rpx;
-    color: #999;
+  .corner {
+    position: absolute;
+    width: 48rpx;
+    height: 48rpx;
+    border-color: $primary;
+    border-style: solid;
+    border-width: 0;
+  }
+  .corner-tl { top: 20rpx; left: 20rpx; border-top-width: 5rpx; border-left-width: 5rpx; border-top-left-radius: 8rpx; }
+  .corner-tr { top: 20rpx; right: 20rpx; border-top-width: 5rpx; border-right-width: 5rpx; border-top-right-radius: 8rpx; }
+  .corner-bl { bottom: 20rpx; left: 20rpx; border-bottom-width: 5rpx; border-left-width: 5rpx; border-bottom-left-radius: 8rpx; }
+  .corner-br { bottom: 20rpx; right: 20rpx; border-bottom-width: 5rpx; border-right-width: 5rpx; border-bottom-right-radius: 8rpx; }
+
+  .scan-center {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .scan-qr-icon {
+    width: 88rpx;
+    height: 88rpx;
+    margin-bottom: 24rpx;
+  }
+
+  .scan-main-title {
+    font-size: 30rpx;
+    font-weight: bold;
+    color: #2c3e50;
+  }
+
+  .scan-sub-title {
+    margin-top: 12rpx;
+    font-size: 22rpx;
+    color: #8fa8bd;
+  }
+
+  .scan-mock-btn {
+    margin-top: 26rpx;
+    height: 80rpx;
+    line-height: 80rpx;
+    text-align: center;
+    border-radius: 12rpx;
+    background: $primary;
+    color: #fff;
+    font-size: 30rpx;
+    font-weight: 500;
+    &:active { background: $primary-dark; }
+  }
+
+  /* 手动输入 */
+  .input-row {
+    display: flex;
+    align-items: center;
+    margin-top: 24rpx;
+  }
+
+  .code-input {
+    flex: 1;
+    height: 88rpx;
+    padding: 0 24rpx;
+    box-sizing: border-box;
+    background: #fff;
+    border: 1rpx solid #e2e8ef;
+    border-radius: 12rpx;
+    font-size: 28rpx;
+    color: #333;
+  }
+
+  .recognize-btn {
+    width: 160rpx;
+    height: 88rpx;
+    margin-left: 16rpx;
+    line-height: 88rpx;
+    text-align: center;
+    border-radius: 12rpx;
+    background: $primary;
+    color: #fff;
+    font-size: 28rpx;
+    &:active { background: $primary-dark; }
   }
 
   .section {
-    margin-top: 20rpx;
+    margin-top: 24rpx;
     padding: 24rpx 30rpx;
     background: #fff;
+    border-radius: 16rpx;
   }
 
   .section-title {
@@ -321,10 +461,9 @@
     position: fixed;
     left: 0;
     right: 0;
-    bottom: 0;
-    padding: 20rpx 30rpx;
-    background: #fff;
-    box-shadow: 0 -2rpx 12rpx rgba(0, 0, 0, 0.05);
+    bottom: 32rpx;
+    padding: 0 30rpx;
+    background: transparent;
   }
 
   .submit-btn {
@@ -332,12 +471,86 @@
     line-height: 88rpx;
     text-align: center;
     border-radius: 12rpx;
-    background: #00acac;
+    background: $primary;
     color: #fff;
     font-size: 30rpx;
   }
 
   .submit-btn.disabled {
     background: #b5dcd9;
+  }
+
+  /* 规格选择弹窗 */
+  .modal-mask {
+    position: fixed;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.45);
+    display: flex;
+    align-items: flex-end;
+    z-index: 1000;
+  }
+
+  .modal-panel {
+    width: 100%;
+    max-height: 70vh;
+    background: #fff;
+    border-radius: 24rpx 24rpx 0 0;
+    padding: 30rpx;
+    box-sizing: border-box;
+  }
+
+  .modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .modal-title {
+    font-size: 32rpx;
+    font-weight: bold;
+    color: #333;
+  }
+
+  .modal-close {
+    font-size: 44rpx;
+    color: #999;
+    line-height: 1;
+  }
+
+  .modal-goods {
+    margin: 16rpx 0 10rpx;
+    font-size: 26rpx;
+    color: #666;
+  }
+
+  .sku-list {
+    max-height: 50vh;
+  }
+
+  .sku-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 24rpx 20rpx;
+    margin-top: 16rpx;
+    background: #f7f9fb;
+    border: 1rpx solid #e2e8ef;
+    border-radius: 12rpx;
+    &:active { background: #eaf5f5; }
+  }
+
+  .sku-text {
+    font-size: 28rpx;
+    color: #333;
+  }
+
+  .sku-no {
+    font-size: 22rpx;
+    color: #999;
+    margin-left: 20rpx;
+    flex-shrink: 0;
   }
 </style>

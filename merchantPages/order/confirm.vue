@@ -14,6 +14,28 @@
         </view>
       </view>
     </view>
+    <view class="photo-wrapper">
+      <view class="photo-title">核销拍照（选填）</view>
+      <view class="image-list">
+        <view class="image-preview" v-for="(image, imageIndex) in imageList" :key="imageIndex">
+          <text class="image-delete" @click="deleteImage(imageIndex)">×</text>
+          <image class="image" mode="aspectFill" :src="image.path" @click="previewImage(imageIndex)"></image>
+        </view>
+        <view v-if="imageList.length < maxImageLength" class="image-picker" @click="chooseImage()">
+          <text class="choose-icon">+</text>
+          <text class="choose-text">拍照/上传</text>
+        </view>
+      </view>
+    </view>
+    <view class="remark-wrapper">
+      <view class="remark-title">核销备注（选填）</view>
+      <textarea
+        v-model="remark"
+        class="remark-input"
+        placeholder="请输入核销备注"
+        maxlength="200"
+      ></textarea>
+    </view>
     <view class="main-form">
       <view class="footer">
         <view class="btn-wrapper">
@@ -26,11 +48,20 @@
 
 <script>
   import * as orderApi from '@/api/merchant/order.js'
+  import * as UploadApi from '@/api/upload'
+
+  const maxImageLength = 6
+
   export default {
     data() {
       return {
         code: '',
         orderId: '',
+        // 核销备注
+        remark: '',
+        // 核销照片
+        imageList: [],
+        maxImageLength,
         // 按钮禁用
         disabled: false
       }
@@ -71,6 +102,36 @@
       },
       
       /**
+       * 选择图片
+       */
+      chooseImage() {
+        const app = this;
+        uni.chooseImage({
+          count: app.maxImageLength - app.imageList.length,
+          sizeType: ['original', 'compressed'],
+          sourceType: ['album', 'camera'],
+          success({ tempFiles }) {
+            app.imageList = app.imageList.concat(tempFiles);
+          }
+        });
+      },
+
+      /**
+       * 删除图片
+       */
+      deleteImage(index) {
+        this.imageList.splice(index, 1);
+      },
+
+      /**
+       * 预览图片
+       */
+      previewImage(index) {
+        const urls = this.imageList.map(item => item.path);
+        uni.previewImage({ current: index, urls });
+      },
+
+      /**
        * 提交核销
        */
       doSubmit() {
@@ -79,17 +140,39 @@
             return false;
         }
         app.disabled = true;
-        orderApi.confirm({ 'orderId': app.orderId, 'code': app.code })
-          .then(result => {
-                app.code = '';
-                app.disabled = false;
-                // 显示提示
-                if (parseInt(result.code) === 200) {
-                    app.$success("核销成功！");
-                } else {
-                    app.$error(result.message ? result.message : "抱歉，核销失败！");
+        // 照片非必传：有照片则先上传，再核销
+        const submit = (verifyImage) => {
+          orderApi.confirm({ 'orderId': app.orderId, 'code': app.code, 'remark': app.remark, 'verifyImage': verifyImage })
+            .then(result => {
+                  if (parseInt(result.code) === 200) {
+                      app.code = '';
+                      app.remark = '';
+                      app.imageList = [];
+                      app.disabled = false;
+                      app.$success("核销成功！");
+                  } else {
+                      app.disabled = false;
+                      app.$error(result.message ? result.message : "抱歉，核销失败！");
+                  }
+            })
+            .catch(() => { app.disabled = false; });
+        };
+        if (app.imageList.length > 0) {
+          UploadApi.image(app.imageList)
+            .then(results => {
+              // 上传接口返回对象数组（含 url/domain/fileName），与系统其他图片字段保持一致，存相对路径 fileName（多张逗号分隔）
+              const fileNames = (results || []).map(item => {
+                if (typeof item === 'string') {
+                  return item;
                 }
-          })
+                return item && item.fileName;
+              }).filter(Boolean);
+              submit(fileNames.join(','));
+            })
+            .catch(() => { app.disabled = false; app.$error("照片上传失败，请重试"); });
+        } else {
+          submit('');
+        }
       }
     }
   }
@@ -145,9 +228,91 @@
       }
     }
   }
+  .remark-wrapper {
+    margin-top: 20rpx;
+    padding: 30rpx;
+    background: #fff;
+    border-radius: 10rpx;
+    .remark-title {
+      font-size: 28rpx;
+      color: #333;
+      margin-bottom: 20rpx;
+    }
+    .remark-input {
+      width: 100%;
+      min-height: 140rpx;
+      padding: 20rpx;
+      box-sizing: border-box;
+      font-size: 28rpx;
+      color: #333;
+      background: #f8f8f8;
+      border-radius: 8rpx;
+    }
+  }
+  .photo-wrapper {
+    margin-top: 40rpx;
+    padding: 30rpx;
+    background: #fff;
+    border-radius: 10rpx;
+    .photo-title {
+      font-size: 28rpx;
+      color: #333;
+      margin-bottom: 20rpx;
+    }
+    .image-list {
+      display: flex;
+      flex-wrap: wrap;
+      .image-preview, .image-picker {
+        width: 160rpx;
+        height: 160rpx;
+        margin: 0 20rpx 20rpx 0;
+        position: relative;
+        border-radius: 8rpx;
+        overflow: hidden;
+      }
+      .image-preview {
+        .image {
+          width: 100%;
+          height: 100%;
+        }
+        .image-delete {
+          position: absolute;
+          top: 0;
+          right: 0;
+          width: 40rpx;
+          height: 40rpx;
+          line-height: 36rpx;
+          text-align: center;
+          font-size: 34rpx;
+          color: #fff;
+          background: rgba(0, 0, 0, 0.5);
+          z-index: 2;
+        }
+      }
+      .image-picker {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: #f5f5f5;
+        border: 2rpx dashed #ddd;
+        .choose-icon {
+          font-size: 60rpx;
+          color: #bbb;
+          line-height: 1;
+        }
+        .choose-text {
+          font-size: 22rpx;
+          color: #999;
+          margin-top: 10rpx;
+        }
+      }
+    }
+  }
+
   /* 底部操作栏 */
   .footer {
-    margin-top: 100rpx;
+    margin-top: 60rpx;
     .btn-wrapper {
       height: 100%;
       display: flex;

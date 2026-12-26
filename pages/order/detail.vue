@@ -43,7 +43,7 @@
           <text v-else-if="order.status == OrderStatusEnum.REFUND.value">{{OrderStatusEnum.REFUND.name}}</text>
           <text v-else-if="order.status == OrderStatusEnum.COMPLETE.value">{{OrderStatusEnum.COMPLETE.name}}</text>
         </view>
-        <view class="verify-btn" v-if="order.orderMode == 'oneself' && order.type == 'goods' && order.verifyCode && order.payStatus == 'B' && ( !['C', 'H', 'G'].includes(order.status))" @click="handleShowVerifyPopup">
+        <view class="verify-btn" v-if="order.orderMode == 'oneself' && (order.type == 'goods' || order.type == 'exchange') && order.verifyCode && order.payStatus == 'B' && ( !['C', 'H', 'G'].includes(order.status))" @click="handleShowVerifyPopup">
           <u-icon name="scan" size="28" color="#333"></u-icon>
           <text>核销码</text>
         </view>
@@ -165,6 +165,21 @@
         <view class="item-content">
           <text>{{order.remark ? order.remark : '--'}}</text>
         </view>
+      </view>
+    </view>
+
+    <!-- 核销照片 -->
+    <view v-if="verifyImageList.length" class="verify-image-card i-card">
+      <view class="card-title">核销照片</view>
+      <view class="verify-images">
+        <image
+          class="verify-image"
+          v-for="(img, idx) in verifyImageList"
+          :key="idx"
+          :src="img"
+          mode="aspectFill"
+          @click="onPreviewVerifyImage(idx)"
+        ></image>
       </view>
     </view>
 
@@ -422,6 +437,13 @@
 
     computed: {
 
+      // 核销照片列表（过滤无效数据）
+      verifyImageList() {
+        const images = this.order && this.order.verifyImage
+        if (!images) return []
+        return images.split(',').map(item => item.trim()).filter(item => item && item.indexOf('[object Object]') === -1)
+      },
+
       // 是否展示物流信息入口：配送订单 + 已发货 + 已填写物流单号
       showExpressEntry() {
         const order = this.order || {}
@@ -469,7 +491,7 @@
             app.setting = result.data
             app.isLoading = false
             // 待核销订单自动弹出核销二维码
-            if (app.order.orderMode == 'oneself' && app.order.type == 'goods'
+            if (app.order.orderMode == 'oneself' && (app.order.type == 'goods' || app.order.type == 'exchange')
                 && app.order.verifyCode && app.order.payStatus == 'B'
                 && !['C', 'H', 'G'].includes(app.order.status)) {
               app.getVerifyQrCode()
@@ -503,6 +525,11 @@
             app.$toast('复制成功')
           }
         })
+      },
+
+      // 预览核销照片
+      onPreviewVerifyImage(index) {
+        uni.previewImage({ current: index, urls: this.verifyImageList })
       },
 
       // 跳转到商品详情页面
@@ -1107,6 +1134,27 @@
           color: #383838;
           border: 1rpx solid #a8a8a8;
         }
+      }
+    }
+  }
+
+  // 核销照片
+  .verify-image-card {
+    padding: 24rpx;
+    .card-title {
+      font-size: 26rpx;
+      color: #333;
+      font-weight: bold;
+      margin-bottom: 20rpx;
+    }
+    .verify-images {
+      display: flex;
+      flex-wrap: wrap;
+      .verify-image {
+        width: 160rpx;
+        height: 160rpx;
+        margin: 0 20rpx 20rpx 0;
+        border-radius: 8rpx;
       }
     }
   }
